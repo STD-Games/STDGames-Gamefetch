@@ -4,6 +4,17 @@
 
 ### Added
 
+- Remote admin API under `/admin/v1/`, off unless `GAMEFETCH_ADMIN_KEY` is set
+  (then `/admin/` is an empty 404): games, imports, queued publish jobs on one
+  worker thread, gc and tokens with `Authorization: Bearer <key>` (constant-time
+  check, 429 after 10 failures per IP in 60 s); resumable browser uploads with
+  HMAC-signed tickets, staged in `<import>/.uploads/`, with CORS for
+  `GAMEFETCH_ADMIN_ORIGIN` only. See `docs/admin-api.md`.
+- `serve` settings `GAMEFETCH_ADMIN_KEY`, `GAMEFETCH_IMPORT` and
+  `GAMEFETCH_ADMIN_ORIGIN`; a key under 32 characters stops startup. The
+  Docker image sets `GAMEFETCH_IMPORT=/data/import`.
+- `gamefetch admin-key` prints a fresh key (64 hex chars); it needs no library.
+
 - `LICENSE`: the project is free software under the GNU GPL v3 (`GPL-3.0-only`).
 - Docker image: multi-stage `Dockerfile` (Rust 1.100.0 builder, Debian
   trixie-slim runtime, non-root uid 10001, volume `/data/library`, health

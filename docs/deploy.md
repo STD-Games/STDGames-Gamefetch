@@ -18,8 +18,20 @@ The toolchain is pinned in `rust-toolchain.toml`; `rustup` installs it on first 
 | `serve --listen` | `GAMEFETCH_LISTEN` | `0.0.0.0:8080` | address the server listens on |
 | `serve --threads` | | `32` | threads answering requests |
 | `-v, --verbose` | | off | also log every chunk request |
+| `serve --admin-key` | `GAMEFETCH_ADMIN_KEY` | off | turns on the [admin API](admin-api.md); at least 32 characters |
+| `serve --import` | `GAMEFETCH_IMPORT` | none | the admin API's import dir (publish sources, browser uploads) |
+| `serve --admin-origin` | `GAMEFETCH_ADMIN_ORIGIN` | none | the origin browsers upload from, e.g. `https://admin.example.org` |
 
 A flag wins over its env variable. Logs go to stderr.
+
+Set the admin key through the environment, never as a flag (it would show in
+`ps`). Make one with:
+
+```sh
+gamefetch admin-key     # 64 hex chars; needs no library
+```
+
+Give the same key to the STDGames server (`STDG_GAMEFETCH_ADMIN_KEY`).
 
 ## Run
 
@@ -34,7 +46,9 @@ library folder.
 
 gamefetch speaks plain HTTP. On the internet, put it behind a TLS reverse
 proxy (Caddy, nginx, …) and don't expose its port directly. The proxy must
-pass the `Authorization` and `Range` headers through unchanged.
+pass the `Authorization` and `Range` headers through unchanged. With the
+admin API on, also pass `Content-Range`, `Origin` and `X-Forwarded-For`, and
+allow 16 MiB request bodies on `/admin/v1/uploads/`.
 
 ## Publish, tokens, cleanup
 
@@ -64,6 +78,10 @@ gamefetch gc --keep 2
 ├── chunks/<ab>/<id>.zst     # zstd chunks, stored once
 └── tokens.toml              # users and token hashes (mode 0600)
 ```
+
+The import dir (`GAMEFETCH_IMPORT`) is separate: one folder per build to
+publish, plus `.uploads/` for browser uploads in progress. Folders rsynced
+into it can be published from the admin panel too.
 
 All plain files: back it up or move it with `rsync`. Writes go through a
 temporary file and a rename, so a reader never sees half a file.

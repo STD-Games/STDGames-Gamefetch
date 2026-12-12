@@ -14,9 +14,13 @@ Authorization: Bearer stdg_…
 A token only sees the games it was given (`--games`, `*` for all). Token and
 library changes apply within 2 s, no restart.
 
+The admin routes under `/admin/v1/` use their own auth and are off by
+default: see [Admin API](admin-api.md). Without an admin key, `/admin/`
+answers an empty `404`.
+
 ## Routes
 
-Only `GET` and `HEAD` are accepted.
+Only `GET` and `HEAD` are accepted (the [admin API](admin-api.md) has its own methods).
 
 | Request | Returns | Type |
 | --- | --- | --- |

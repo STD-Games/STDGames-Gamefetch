@@ -25,6 +25,9 @@ gamefetch gc --keep 2                           # drop old versions
 | --- | --- | --- |
 | `GAMEFETCH_LIBRARY` | `-L, --library` | (required) |
 | `GAMEFETCH_LISTEN` | `serve --listen` | `0.0.0.0:8080` |
+| `GAMEFETCH_ADMIN_KEY` | `serve --admin-key` | off ([admin API](docs/admin-api.md)) |
+| `GAMEFETCH_IMPORT` | `serve --import` | none |
+| `GAMEFETCH_ADMIN_ORIGIN` | `serve --admin-origin` | none |
 
 gamefetch speaks plain HTTP. On the internet, put it behind a TLS reverse proxy.
 
@@ -39,7 +42,8 @@ docker run --rm -v games:/data/library -v /path/to/REPO:/in:ro gamefetch \
 ```
 
 The image runs `gamefetch serve` as user `stdg` (uid 10001), with
-`GAMEFETCH_LIBRARY=/data/library` (a volume) and `GAMEFETCH_LISTEN=0.0.0.0:8080`.
+`GAMEFETCH_LIBRARY=/data/library` (a volume), `GAMEFETCH_IMPORT=/data/import`
+and `GAMEFETCH_LISTEN=0.0.0.0:8080`.
 Arguments after the image name replace `serve`. The health check calls
 `GET /healthz` with busybox `wget`. Tagged releases are also on
 `ghcr.io/std-games/gamefetch` (`vX.Y.Z` and `latest`). For HTTPS, use the
@@ -48,6 +52,7 @@ workspace's `deploy/` bundle (Caddy in front, gamefetch under `/fetch/`).
 ## Documentation
 
 - [HTTP API](docs/api.md): routes, auth, errors, `Range`
+- [Admin API](docs/admin-api.md): remote publish, uploads and tokens for the admin panel
 - [Deploying](docs/deploy.md): build, run, publish, tokens, cleanup
 
 ## Contributing
