@@ -10,7 +10,7 @@ use crate::http::Server;
 use crate::library::Library;
 use crate::tokens::Tokens;
 
-fn noise(seed: &str, len: usize) -> Vec<u8> {
+pub(crate) fn noise(seed: &str, len: usize) -> Vec<u8> {
     let mut out = vec![0; len];
     let mut state = Id::of(seed.as_bytes()).0;
     for block in out.chunks_mut(32) {
@@ -20,7 +20,7 @@ fn noise(seed: &str, len: usize) -> Vec<u8> {
     out
 }
 
-fn game_dir(root: &Path, seed: &str) {
+pub(crate) fn game_dir(root: &Path, seed: &str) {
     std::fs::create_dir_all(root.join("data")).expect("mkdir");
     std::fs::write(root.join("data/big.pak"), noise("big", 3 << 20)).expect("write");
     std::fs::write(root.join("save.cfg"), noise(seed, 1000)).expect("write");
@@ -82,7 +82,7 @@ fn get(server: &Server, path: &str, token: Option<&str>, range: Option<&str>) ->
     (code, body)
 }
 
-fn unchunk(mut data: &[u8]) -> Vec<u8> {
+pub(crate) fn unchunk(mut data: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     loop {
         let line = data

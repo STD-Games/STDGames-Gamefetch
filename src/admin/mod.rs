@@ -447,3 +447,6 @@ impl Admin {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
