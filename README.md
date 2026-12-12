@@ -53,3 +53,7 @@ workspace's `deploy/` bundle (Caddy in front, gamefetch under `/fetch/`).
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+GPL-3.0-only. See [LICENSE](LICENSE).

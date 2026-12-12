@@ -3,6 +3,7 @@ name = "gamefetch"
 description = "Publishes game folders as chunks and serves them to the STDGames launcher."
 version = "0.1.0"
 edition = "2024"
+license = "GPL-3.0-only"
 rust-version = "1.89.0"
 publish = false
 
