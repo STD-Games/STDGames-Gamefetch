@@ -4,6 +4,11 @@
 
 ### Added
 
+- Docker image: multi-stage `Dockerfile` (Rust 1.100.0 builder, Debian
+  trixie-slim runtime, non-root uid 10001, volume `/data/library`, health
+  check on `/healthz`, `ENTRYPOINT gamefetch` + `CMD serve` so other
+  subcommands run in the container) and `.dockerignore`. CI builds it on every
+  push and PR and pushes `v*` tags to `ghcr.io/std-games/gamefetch`.
 - `GET /healthz` answers `200 ok` without a token, for Docker health checks
   and proxies.
 - Split from the STDGames launcher repository, where it was `stdgames-server`

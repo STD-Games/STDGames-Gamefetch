@@ -28,6 +28,23 @@ gamefetch gc --keep 2                           # drop old versions
 
 gamefetch speaks plain HTTP. On the internet, put it behind a TLS reverse proxy.
 
+## Docker
+
+```sh
+docker build -t gamefetch .
+docker run -d --name gamefetch -p 127.0.0.1:8080:8080 -v games:/data/library gamefetch
+docker exec gamefetch gamefetch token add --name alice   # any subcommand works
+docker run --rm -v games:/data/library -v /path/to/REPO:/in:ro gamefetch \
+  publish --game repo --version 2026-12-09 /in
+```
+
+The image runs `gamefetch serve` as user `stdg` (uid 10001), with
+`GAMEFETCH_LIBRARY=/data/library` (a volume) and `GAMEFETCH_LISTEN=0.0.0.0:8080`.
+Arguments after the image name replace `serve`. The health check calls
+`GET /healthz` with busybox `wget`. Tagged releases are also on
+`ghcr.io/std-games/gamefetch` (`vX.Y.Z` and `latest`). For HTTPS, use the
+workspace's `deploy/` bundle (Caddy in front, gamefetch under `/fetch/`).
+
 ## Documentation
 
 - [HTTP API](docs/api.md): routes, auth, errors, `Range`
