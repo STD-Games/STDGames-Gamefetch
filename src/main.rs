@@ -11,7 +11,7 @@ use gamefetch::{Library, commands};
 #[command(version, about)]
 struct Cli {
     /// The library folder.
-    #[arg(long, short = 'L')]
+    #[arg(long, short = 'L', env = "GAMEFETCH_LIBRARY")]
     library: PathBuf,
     /// Log every chunk request.
     #[arg(long, short)]
@@ -52,7 +52,7 @@ enum Command {
     /// Serve the library over HTTP; put a TLS proxy in front for the internet.
     Serve {
         /// Address to listen on.
-        #[arg(long, default_value = "0.0.0.0:8080")]
+        #[arg(long, env = "GAMEFETCH_LISTEN", default_value = "0.0.0.0:8080")]
         listen: String,
         /// Threads answering requests.
         #[arg(long, default_value_t = 32)]
