@@ -3,6 +3,7 @@
 use std::io::Write;
 use std::path::Path;
 
+use crate::admin::{AdminConfig, AdminKey};
 use crate::error::{Error, Result};
 use crate::http::Server;
 use crate::library::Library;
@@ -102,12 +103,28 @@ pub fn token_list(lib: &Library, out: &mut impl Write) -> Result<()> {
 }
 
 /// `serve`: answers HTTP requests on `listen` with `threads` threads, until the process ends.
-pub fn serve(lib: Library, listen: &str, threads: usize) -> Result<()> {
+///
+/// With `admin`, the admin API is on under `/admin/`.
+pub fn serve(lib: Library, listen: &str, threads: usize, admin: Option<AdminConfig>) -> Result<()> {
     let root = lib.root().display().to_string();
-    let server = Server::bind(lib, listen)?;
+    let mut server = Server::bind(lib, listen)?;
+    if let Some(config) = admin {
+        let import = config
+            .import
+            .as_ref()
+            .map_or_else(|| "none".into(), |p| p.display().to_string());
+        let origin = config.origin.clone().unwrap_or_else(|| "none".into());
+        server = server.with_admin(config)?;
+        tracing::info!("admin API on; import dir {import}, upload origin {origin}");
+    }
     tracing::info!("serving {root} on {listen}");
     server.run(threads);
     Ok(())
+}
+
+/// `admin-key`: prints a fresh admin key, 64 hex characters.
+pub fn admin_key(out: &mut impl Write) -> Result<()> {
+    writeln!(out, "{}", AdminKey::generate()?.reveal()).map_err(Error::Output)
 }
 
 /// `bytes` in B, KiB, MiB, GiB or TiB, one decimal.
@@ -133,6 +150,16 @@ mod tests {
         assert_eq!(size(1536), "1.5 KiB");
         assert_eq!(size(3 << 30), "3.0 GiB");
         assert_eq!(size(2 << 40), "2.0 TiB");
+    }
+
+    #[test]
+    fn admin_key_prints_64_hex_chars() {
+        let mut out = Vec::new();
+        admin_key(&mut out).unwrap();
+        let key = String::from_utf8(out).unwrap();
+        let key = key.trim_end();
+        assert_eq!(key.len(), 64);
+        assert!(key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
     }
 
     #[test]

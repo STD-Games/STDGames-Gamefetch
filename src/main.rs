@@ -5,14 +5,15 @@ use std::process::ExitCode;
 
 use anyhow::Context as _;
 use clap::{Parser, Subcommand};
+use gamefetch::admin::{AdminConfig, AdminKey};
 use gamefetch::{Library, commands};
 
 #[derive(Debug, Parser)]
 #[command(version, about)]
 struct Cli {
-    /// The library folder.
+    /// The library folder; needed by every command but `admin-key`.
     #[arg(long, short = 'L', env = "GAMEFETCH_LIBRARY")]
-    library: PathBuf,
+    library: Option<PathBuf>,
     /// Log every chunk request.
     #[arg(long, short)]
     verbose: bool,
@@ -57,7 +58,19 @@ enum Command {
         /// Threads answering requests.
         #[arg(long, default_value_t = 32)]
         threads: usize,
+        /// Turns on the admin API under `/admin/`; at least 32 characters.
+        /// Prefer the env variable: a flag shows in `ps`.
+        #[arg(long, env = "GAMEFETCH_ADMIN_KEY", hide_env_values = true)]
+        admin_key: Option<String>,
+        /// The import dir: folders to publish from the admin API, and browser uploads.
+        #[arg(long, env = "GAMEFETCH_IMPORT")]
+        import: Option<PathBuf>,
+        /// The origin browsers upload from, e.g. `https://admin.example.org`.
+        #[arg(long, env = "GAMEFETCH_ADMIN_ORIGIN")]
+        admin_origin: Option<String>,
     },
+    /// Print a fresh admin key for `GAMEFETCH_ADMIN_KEY`.
+    AdminKey,
 }
 
 #[derive(Debug, Subcommand)]
@@ -102,8 +115,14 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> anyhow::Result<()> {
-    let lib = Library::open(&cli.library).context("opening the library")?;
     let out = &mut std::io::stdout().lock();
+    if matches!(cli.command, Command::AdminKey) {
+        return commands::admin_key(out).context("making an admin key");
+    }
+    let library = cli
+        .library
+        .context("no library: pass -L/--library or set GAMEFETCH_LIBRARY")?;
+    let lib = Library::open(&library).context("opening the library")?;
     match cli.command {
         Command::Publish {
             game,
@@ -121,9 +140,28 @@ fn run(cli: Cli) -> anyhow::Result<()> {
                 .with_context(|| format!("removing user {name:?}"))?,
             TokenCommand::List => commands::token_list(&lib, out).context("listing users")?,
         },
-        Command::Serve { listen, threads } => {
-            commands::serve(lib, &listen, threads).context("serving")?;
+        Command::Serve {
+            listen,
+            threads,
+            admin_key,
+            import,
+            admin_origin,
+        } => {
+            // An empty key, as compose writes for an unset variable, means off.
+            let admin = admin_key
+                .filter(|k| !k.is_empty())
+                .map(|key| -> anyhow::Result<_> {
+                    Ok(AdminConfig {
+                        key: AdminKey::new(key).context("reading GAMEFETCH_ADMIN_KEY")?,
+                        import,
+                        origin: admin_origin,
+                    })
+                })
+                .transpose()?;
+            commands::serve(lib, &listen, threads, admin).context("serving")?;
         }
+        // Answered above, without a library.
+        Command::AdminKey => {}
     }
     Ok(())
 }
