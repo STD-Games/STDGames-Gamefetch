@@ -69,6 +69,12 @@ pub enum Error {
         #[source]
         source: Box<dyn std::error::Error + Send + Sync>,
     },
+    /// The admin key is shorter than the minimum, in characters.
+    #[error("the admin key must be at least {0} characters; `gamefetch admin-key` prints one")]
+    AdminKeyTooShort(usize),
+    /// A worker thread could not be started.
+    #[error("starting a thread")]
+    Thread(#[source] std::io::Error),
     /// Command output could not be written.
     #[error("writing output")]
     Output(#[source] std::io::Error),

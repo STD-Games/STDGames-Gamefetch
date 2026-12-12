@@ -4,7 +4,8 @@
 //! `manifests/<id>.json` and zstd `chunks/`, in the launcher's `stdg-depot`
 //! format, plus `tokens.toml` ([`Tokens`]) saying who may download what.
 //! [`Server`] answers the HTTP API on top of it, and [`commands`] holds the
-//! CLI subcommands.
+//! CLI subcommands. With an [`admin::AdminKey`], [`Server::with_admin`] also
+//! serves the remote [`admin`] API.
 //!
 //! ```
 //! use gamefetch::{Library, Tokens};
@@ -22,6 +23,7 @@
 //!
 //! The crate has no feature flags.
 
+pub mod admin;
 pub mod commands;
 mod error;
 pub mod http;

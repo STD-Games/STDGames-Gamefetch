@@ -11,6 +11,7 @@ use serde_json::json;
 use stdg_depot::Id;
 use tiny_http::{Header, Method, Request, Response, ResponseBox, StatusCode};
 
+use crate::admin::{Admin, AdminConfig};
 use crate::error::{Error, Result};
 use crate::library::{Access, Library, check_game};
 use crate::tokens::{Tokens, User};
@@ -23,6 +24,7 @@ pub struct Server {
     lib: Library,
     loaded: RwLock<Loaded>,
     checked: Mutex<Instant>,
+    admin: Option<Admin>,
 }
 
 impl std::fmt::Debug for Server {
@@ -52,9 +54,18 @@ impl Server {
             lib,
             loaded: RwLock::new(Loaded::default()),
             checked: Mutex::new(Instant::now()),
+            admin: None,
         };
         server.reload()?;
         Ok(server)
+    }
+
+    /// Turns on the admin API under `/admin/`, and starts its publish worker.
+    ///
+    /// Without it, every `/admin/` request gets an empty 404.
+    pub fn with_admin(mut self, config: AdminConfig) -> Result<Self> {
+        self.admin = Some(Admin::new(config, &self.lib)?);
+        Ok(self)
     }
 
     /// The address it listens on.
@@ -67,9 +78,9 @@ impl Server {
         std::thread::scope(|s| {
             for _ in 0..threads.max(1) {
                 s.spawn(|| {
-                    while let Ok(req) = self.http.recv() {
+                    while let Ok(mut req) = self.http.recv() {
                         let started = Instant::now();
-                        let (resp, user) = self.answer(&req);
+                        let (resp, user) = self.answer(&mut req);
                         let status = resp.status_code().0;
                         let url = req.url().to_string();
                         if let Err(e) = req.respond(resp) {
@@ -122,11 +133,18 @@ impl Server {
         self.loaded.read().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn answer(&self, req: &Request) -> (ResponseBox, String) {
+    fn answer(&self, req: &mut Request) -> (ResponseBox, String) {
+        let path = req.url().split('?').next().unwrap_or_default().to_string();
+        if path == "/admin" || path.starts_with("/admin/") {
+            return match &self.admin {
+                Some(admin) => admin.answer(req, &self.lib, &path),
+                None => (status(404), "-".into()),
+            };
+        }
+        let path = path.as_str();
         if !matches!(req.method(), Method::Get | Method::Head) {
             return (status(405), "-".into());
         }
-        let path = req.url().split('?').next().unwrap_or_default();
         // Liveness probe for Docker and proxies: no token, no library access.
         if path == "/healthz" {
             let resp = Response::from_string("ok").boxed();
@@ -190,7 +208,7 @@ impl Server {
     }
 }
 
-fn bearer(req: &Request) -> Option<&str> {
+pub(crate) fn bearer(req: &Request) -> Option<&str> {
     req.headers()
         .iter()
         .find(|h| h.field.equiv("Authorization"))?
@@ -204,14 +222,14 @@ fn header(name: &str, value: &str) -> Option<Header> {
     Header::from_bytes(name.as_bytes(), value.as_bytes()).ok()
 }
 
-fn with(resp: ResponseBox, name: &str, value: &str) -> ResponseBox {
+pub(crate) fn with(resp: ResponseBox, name: &str, value: &str) -> ResponseBox {
     match header(name, value) {
         Some(h) => resp.with_header(h),
         None => resp,
     }
 }
 
-fn status(code: u16) -> ResponseBox {
+pub(crate) fn status(code: u16) -> ResponseBox {
     Response::empty(code).boxed()
 }
 
