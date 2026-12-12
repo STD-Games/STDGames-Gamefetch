@@ -5,7 +5,7 @@ manifests and chunks lives in the launcher's `stdg-depot` crate.
 
 ## Auth
 
-Every request needs a token from `gamefetch token add`:
+Every request except `GET /healthz` needs a token from `gamefetch token add`:
 
 ```
 Authorization: Bearer stdg_…
@@ -24,6 +24,7 @@ Only `GET` and `HEAD` are accepted.
 | `GET /v1/games/<game>` | the game's index: its versions, newest last | `application/json` |
 | `GET /v1/manifests/<id>` | a version's files and chunks | `application/json` |
 | `GET /v1/chunks/<id>` | a zstd chunk | `application/zstd` |
+| `GET /healthz` | `ok`, without a token: a liveness probe for Docker and proxies | `text/plain` |
 
 `<id>` is a 64-digit hex BLAKE3 hash. Manifests and chunks are named by their
 content, so they are sent with `Cache-Control: private, max-age=31536000, immutable`.

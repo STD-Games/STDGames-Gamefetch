@@ -126,13 +126,18 @@ impl Server {
         if !matches!(req.method(), Method::Get | Method::Head) {
             return (status(405), "-".into());
         }
+        let path = req.url().split('?').next().unwrap_or_default();
+        // Liveness probe for Docker and proxies: no token, no library access.
+        if path == "/healthz" {
+            let resp = Response::from_string("ok").boxed();
+            return (with(resp, "Content-Type", "text/plain"), "-".into());
+        }
         self.refresh();
         let loaded = self.read();
         let Some(user) = bearer(req).and_then(|t| loaded.tokens.user(t)) else {
             let resp = with(status(401), "WWW-Authenticate", "Bearer");
             return (resp, "-".into());
         };
-        let path = req.url().split('?').next().unwrap_or_default();
         let parts: Vec<&str> = path.split('/').skip(1).collect();
         let range = req
             .headers()

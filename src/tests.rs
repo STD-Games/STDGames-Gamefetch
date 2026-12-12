@@ -157,3 +157,15 @@ fn serves_token_holders_their_games_only() {
     );
     assert_eq!(get(&server, "/v1/games/../tokens", Some(&all), None).0, 404);
 }
+
+#[test]
+fn healthz_answers_without_a_token() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let lib = Library::open(&dir.path().join("lib")).expect("open");
+    let server = Arc::new(Server::bind(lib, "127.0.0.1:0").expect("bind"));
+    let runner = Arc::clone(&server);
+    std::thread::spawn(move || runner.run(1));
+
+    assert_eq!(get(&server, "/healthz", None, None), (200, b"ok".to_vec()));
+    assert_eq!(get(&server, "/healthz/x", None, None).0, 401);
+}

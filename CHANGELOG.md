@@ -4,6 +4,8 @@
 
 ### Added
 
+- `GET /healthz` answers `200 ok` without a token, for Docker health checks
+  and proxies.
 - Split from the STDGames launcher repository, where it was `stdgames-server`
   (`stdg-server`). The binary is now `gamefetch`.
 - `GAMEFETCH_LIBRARY` and `GAMEFETCH_LISTEN` environment variables, used when
