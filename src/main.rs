@@ -1,16 +1,11 @@
-//! `gamefetch`: publishes games as chunks and serves them to the launcher.
-
-mod http;
-mod library;
-mod tokens;
+//! The `gamefetch` binary: argument parsing, logging and dispatch to [`gamefetch::commands`].
 
 use std::path::PathBuf;
+use std::process::ExitCode;
 
-use anyhow::bail;
+use anyhow::Context as _;
 use clap::{Parser, Subcommand};
-
-use crate::library::Library;
-use crate::tokens::Tokens;
+use gamefetch::{Library, commands};
 
 #[derive(Debug, Parser)]
 #[command(version, about)]
@@ -86,7 +81,7 @@ enum TokenCommand {
     List,
 }
 
-fn main() {
+fn main() -> ExitCode {
     let cli = Cli::parse();
     let level = if cli.verbose {
         tracing::Level::DEBUG
@@ -97,104 +92,50 @@ fn main() {
         .with_writer(std::io::stderr)
         .with_max_level(level)
         .init();
-    if let Err(e) = run(cli) {
-        tracing::error!("{e:#}");
-        std::process::exit(1);
+    match run(cli) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            tracing::error!("{e:#}");
+            ExitCode::FAILURE
+        }
     }
 }
 
-#[expect(clippy::print_stdout, reason = "user-facing CLI output")]
 fn run(cli: Cli) -> anyhow::Result<()> {
-    let lib = Library::open(&cli.library)?;
+    let lib = Library::open(&cli.library).context("opening the library")?;
+    let out = &mut std::io::stdout().lock();
     match cli.command {
         Command::Publish {
             game,
             version,
             threads,
             dir,
-        } => {
-            let done = lib.publish(&game, &version, &dir, threads)?;
-            if done.unchanged {
-                println!("{game}: unchanged, still {}", done.manifest);
-            } else {
-                println!(
-                    "{game} {version}: {} ({}), {} new chunks ({} compressed)",
-                    done.manifest,
-                    size(done.size),
-                    done.new_chunks,
-                    size(done.new_bytes)
-                );
-            }
-        }
-        Command::List => {
-            for game in lib.games()? {
-                let Some(index) = lib.index(&game)? else {
-                    continue;
-                };
-                println!("{game}");
-                for v in &index.versions {
-                    let mark = if v.manifest == index.latest { "*" } else { " " };
-                    println!(
-                        " {mark} {:<20} {:>10}  {}",
-                        v.version,
-                        size(v.size),
-                        v.manifest
-                    );
-                }
-            }
-        }
-        Command::Gc { keep } => {
-            let done = lib.gc(keep)?;
-            println!(
-                "dropped {} versions; deleted {} manifests and {} chunks ({})",
-                done.versions,
-                done.manifests,
-                done.chunks,
-                size(done.bytes)
-            );
-        }
-        Command::Token { command } => {
-            let path = lib.tokens_path();
-            let mut tokens = Tokens::load(&path)?;
-            match command {
-                TokenCommand::Add { name, games } => {
-                    let token = tokens.add(&name, games)?;
-                    tokens.save(&path)?;
-                    println!("{token}");
-                }
-                TokenCommand::Remove { name } => {
-                    if !tokens.remove(&name) {
-                        bail!("no user {name:?}");
-                    }
-                    tokens.save(&path)?;
-                }
-                TokenCommand::List => {
-                    for u in &tokens.users {
-                        println!("{}: {}", u.name, u.games.join(", "));
-                    }
-                }
-            }
-        }
+        } => commands::publish(&lib, &game, &version, &dir, threads, out)
+            .with_context(|| format!("publishing {game} {version}"))?,
+        Command::List => commands::list(&lib, out).context("listing games")?,
+        Command::Gc { keep } => commands::gc(&lib, keep, out).context("collecting garbage")?,
+        Command::Token { command } => match command {
+            TokenCommand::Add { name, games } => commands::token_add(&lib, &name, games, out)
+                .with_context(|| format!("adding user {name:?}"))?,
+            TokenCommand::Remove { name } => commands::token_remove(&lib, &name)
+                .with_context(|| format!("removing user {name:?}"))?,
+            TokenCommand::List => commands::token_list(&lib, out).context("listing users")?,
+        },
         Command::Serve { listen, threads } => {
-            let server = http::Server::bind(lib, &listen)?;
-            tracing::info!("serving {} on {listen}", cli.library.display());
-            server.run(threads);
+            commands::serve(lib, &listen, threads).context("serving")?;
         }
     }
     Ok(())
 }
 
-#[expect(clippy::cast_precision_loss, reason = "for display")]
-fn size(bytes: u64) -> String {
-    let mut value = bytes as f64;
-    for unit in ["B", "KiB", "MiB", "GiB"] {
-        if value < 1024.0 {
-            return format!("{value:.1} {unit}");
-        }
-        value /= 1024.0;
-    }
-    format!("{value:.1} TiB")
-}
-
 #[cfg(test)]
-mod tests;
+mod tests {
+    use clap::CommandFactory as _;
+
+    use super::Cli;
+
+    #[test]
+    fn cli_is_well_formed() {
+        Cli::command().debug_assert();
+    }
+}

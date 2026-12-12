@@ -11,6 +11,7 @@ use serde_json::json;
 use stdg_depot::Id;
 use tiny_http::{Header, Method, Request, Response, ResponseBox, StatusCode};
 
+use crate::error::{Error, Result};
 use crate::library::{Access, Library, check_game};
 use crate::tokens::{Tokens, User};
 
@@ -41,8 +42,11 @@ struct Loaded {
 
 impl Server {
     /// Loads `lib` and listens on `addr`.
-    pub fn bind(lib: Library, addr: &str) -> anyhow::Result<Self> {
-        let http = tiny_http::Server::http(addr).map_err(|e| anyhow::anyhow!("{addr}: {e}"))?;
+    pub fn bind(lib: Library, addr: &str) -> Result<Self> {
+        let http = tiny_http::Server::http(addr).map_err(|source| Error::Bind {
+            addr: addr.to_string(),
+            source,
+        })?;
         let server = Self {
             http,
             lib,
@@ -88,7 +92,7 @@ impl Server {
         (mtime(&self.lib.games_dir()), mtime(&self.lib.tokens_path()))
     }
 
-    fn reload(&self) -> anyhow::Result<()> {
+    fn reload(&self) -> Result<()> {
         let stamp = self.stamp();
         let loaded = Loaded {
             access: self.lib.access()?,

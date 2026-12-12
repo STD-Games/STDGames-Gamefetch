@@ -7,9 +7,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context as _, bail};
 use serde::{Deserialize, Serialize};
 use stdg_depot::{Id, Manifest};
+
+use crate::error::{Error, IoContext as _, Result};
 
 /// A game's published versions, newest last.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,14 +72,19 @@ pub struct Library {
 
 impl Library {
     /// The library at `root`, created if missing.
-    pub fn open(root: &Path) -> anyhow::Result<Self> {
+    pub fn open(root: &Path) -> Result<Self> {
         for dir in ["games", "manifests", "chunks"] {
-            std::fs::create_dir_all(root.join(dir))
-                .with_context(|| format!("creating {}", root.join(dir).display()))?;
+            let path = root.join(dir);
+            std::fs::create_dir_all(&path).at(&path)?;
         }
         Ok(Self {
             root: root.to_path_buf(),
         })
+    }
+
+    /// The library folder.
+    pub fn root(&self) -> &Path {
+        &self.root
     }
 
     /// The folder holding the game indexes.
@@ -111,10 +117,11 @@ impl Library {
     }
 
     /// The published games, sorted.
-    pub fn games(&self) -> anyhow::Result<Vec<String>> {
+    pub fn games(&self) -> Result<Vec<String>> {
+        let dir = self.games_dir();
         let mut games = Vec::new();
-        for entry in std::fs::read_dir(self.games_dir())? {
-            let name = entry?.file_name();
+        for entry in std::fs::read_dir(&dir).at(&dir)? {
+            let name = entry.at(&dir)?.file_name();
             if let Some(game) = name.to_str().and_then(|n| n.strip_suffix(".json")) {
                 games.push(game.to_string());
             }
@@ -124,29 +131,28 @@ impl Library {
     }
 
     /// A game's index, if published.
-    pub fn index(&self, game: &str) -> anyhow::Result<Option<GameIndex>> {
+    pub fn index(&self, game: &str) -> Result<Option<GameIndex>> {
         let path = self.index_path(game);
         match std::fs::read(&path) {
-            Ok(bytes) => Ok(Some(
-                serde_json::from_slice(&bytes).with_context(|| path.display().to_string())?,
-            )),
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map(Some)
+                .map_err(|source| Error::Json { path, source }),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e).context(path.display().to_string()),
+            Err(e) => Err(e).at(&path),
         }
     }
 
     /// A stored manifest.
-    pub fn manifest(&self, id: &Id) -> anyhow::Result<Manifest> {
+    pub fn manifest(&self, id: &Id) -> Result<Manifest> {
         let path = self.manifest_path(id);
-        let bytes = std::fs::read(&path).with_context(|| path.display().to_string())?;
-        Ok(Manifest::from_bytes(&bytes, id)?)
+        let bytes = std::fs::read(&path).at(&path)?;
+        Manifest::from_bytes(&bytes, id).map_err(|source| Error::Depot { path, source })
     }
 
-    fn lock(&self) -> anyhow::Result<File> {
+    fn lock(&self) -> Result<File> {
         let path = self.root.join(".lock");
-        let file = File::create(&path).with_context(|| path.display().to_string())?;
-        file.lock()
-            .with_context(|| format!("locking {}", path.display()))?;
+        let file = File::create(&path).at(&path)?;
+        file.lock().at(&path)?;
         Ok(file)
     }
 
@@ -157,7 +163,7 @@ impl Library {
         version: &str,
         dir: &Path,
         threads: usize,
-    ) -> anyhow::Result<Published> {
+    ) -> Result<Published> {
         check_game(game)?;
         let _lock = self.lock()?;
         let new_chunks = AtomicU64::new(0);
@@ -176,11 +182,14 @@ impl Library {
             new_bytes.fetch_add(packed.len() as u64, Ordering::Relaxed);
             Ok(())
         })
-        .with_context(|| format!("reading {}", dir.display()))?;
+        .map_err(|source| Error::Depot {
+            path: dir.to_path_buf(),
+            source,
+        })?;
         let id = manifest.id();
         let size = manifest.size();
         let path = self.manifest_path(&id);
-        write_atomic(&path, &manifest.to_bytes()).with_context(|| path.display().to_string())?;
+        write_atomic(&path, &manifest.to_bytes()).at(&path)?;
 
         let mut index = self.index(game)?.unwrap_or_else(|| GameIndex {
             game: game.to_string(),
@@ -208,14 +217,17 @@ impl Library {
         })
     }
 
-    fn write_index(&self, index: &GameIndex) -> anyhow::Result<()> {
+    fn write_index(&self, index: &GameIndex) -> Result<()> {
         let path = self.index_path(&index.game);
-        let text = serde_json::to_vec_pretty(index)?;
-        write_atomic(&path, &text).with_context(|| path.display().to_string())
+        let text = serde_json::to_vec_pretty(index).map_err(|source| Error::Json {
+            path: path.clone(),
+            source,
+        })?;
+        write_atomic(&path, &text).at(&path)
     }
 
     /// Keeps the last `keep` versions of each game, then deletes what no kept version uses.
-    pub fn gc(&self, keep: usize) -> anyhow::Result<Collected> {
+    pub fn gc(&self, keep: usize) -> Result<Collected> {
         let _lock = self.lock()?;
         let mut out = Collected::default();
         let mut manifests = HashSet::new();
@@ -235,21 +247,24 @@ impl Library {
         for id in &manifests {
             chunks.extend(self.manifest(id)?.unique_chunks().into_iter().map(|c| c.id));
         }
-        for entry in std::fs::read_dir(self.root.join("manifests"))? {
-            let path = entry?.path();
+        let dir = self.root.join("manifests");
+        for entry in std::fs::read_dir(&dir).at(&dir)? {
+            let path = entry.at(&dir)?.path();
             if stem_id(&path, ".json").is_some_and(|id| !manifests.contains(&id)) {
-                std::fs::remove_file(&path)?;
+                std::fs::remove_file(&path).at(&path)?;
                 out.manifests += 1;
             }
         }
-        for bucket in std::fs::read_dir(self.root.join("chunks"))? {
-            for entry in std::fs::read_dir(bucket?.path())? {
-                let entry = entry?;
+        let dir = self.root.join("chunks");
+        for bucket in std::fs::read_dir(&dir).at(&dir)? {
+            let bucket = bucket.at(&dir)?.path();
+            for entry in std::fs::read_dir(&bucket).at(&bucket)? {
+                let entry = entry.at(&bucket)?;
                 let path = entry.path();
                 let stale = stem_id(&path, ".zst").is_none_or(|id| !chunks.contains(&id));
                 if stale {
-                    out.bytes += entry.metadata()?.len();
-                    std::fs::remove_file(&path)?;
+                    out.bytes += entry.metadata().at(&path)?.len();
+                    std::fs::remove_file(&path).at(&path)?;
                     out.chunks += 1;
                 }
             }
@@ -258,13 +273,13 @@ impl Library {
     }
 
     /// Which games use each manifest and chunk, for access checks.
-    pub fn access(&self) -> anyhow::Result<Access> {
+    pub fn access(&self) -> Result<Access> {
         let mut access = Access::default();
         for game in self.games()? {
             let Some(index) = self.index(&game)? else {
                 continue;
             };
-            let slot = u32::try_from(access.games.len())?;
+            let slot = u32::try_from(access.games.len()).map_err(|_| Error::TooManyGames)?;
             access.games.push(game);
             for v in &index.versions {
                 access.manifests.entry(v.manifest).or_default().push(slot);
@@ -310,14 +325,14 @@ impl Access {
 }
 
 /// Game ids are lowercase letters, digits, `-`, `_` and `.`.
-pub fn check_game(game: &str) -> anyhow::Result<()> {
+pub fn check_game(game: &str) -> Result<()> {
     let ok = !game.is_empty()
         && !game.starts_with('.')
         && game
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_.".contains(&b));
     if !ok {
-        bail!("bad game id {game:?}: use lowercase letters, digits, '-', '_' and '.'");
+        return Err(Error::BadGameId(game.to_string()));
     }
     Ok(())
 }
@@ -333,7 +348,7 @@ fn now() -> u64 {
 }
 
 /// Writes `data` to `path` through a temporary file and a rename.
-pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
