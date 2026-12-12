@@ -30,12 +30,13 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates busybox \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --user-group --no-create-home --home-dir /data stdg \
-    && mkdir -p /data/library \
+    && mkdir -p /data/library /data/import \
     && chown -R stdg:stdg /data
 
 COPY --from=builder /src/target/release/gamefetch /usr/local/bin/gamefetch
 
 ENV GAMEFETCH_LIBRARY=/data/library \
+    GAMEFETCH_IMPORT=/data/import \
     GAMEFETCH_LISTEN=0.0.0.0:8080
 
 USER 10001:10001
