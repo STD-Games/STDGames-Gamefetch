@@ -2,7 +2,7 @@
 
 use std::fs::File;
 use std::io::{Read, Seek as _, SeekFrom};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener};
 use std::path::Path;
 use std::time::Instant;
 
@@ -34,10 +34,13 @@ impl std::fmt::Debug for Server {
 impl Server {
     /// Listens on `addr`, serving `lib` to `allowed` clients.
     pub fn bind(lib: Library, addr: &str, allowed: AllowedIps) -> Result<Self> {
-        let http = tiny_http::Server::http(addr).map_err(|source| Error::Bind {
-            addr: addr.to_string(),
-            source,
-        })?;
+        let http = listen(addr)
+            .map_err(Into::into)
+            .and_then(|listener| tiny_http::Server::from_listener(listener, None))
+            .map_err(|source| Error::Bind {
+                addr: addr.to_string(),
+                source,
+            })?;
         Ok(Self {
             http,
             lib,
@@ -153,6 +156,14 @@ impl Server {
     }
 }
 
+/// Listens on `addr`; accepted connections inherit `TCP_NODELAY`. Without it
+/// the end of most answers waits for the client's delayed ACK, 40 ms each.
+fn listen(addr: &str) -> std::io::Result<TcpListener> {
+    let listener = TcpListener::bind(addr)?;
+    socket2::SockRef::from(&listener).set_tcp_nodelay(true)?;
+    Ok(listener)
+}
+
 /// The client's IP: the socket peer, or for a local proxy (loopback or
 /// private peer) the last `X-Forwarded-For` entry, the one the proxy added.
 pub(crate) fn client_ip(req: &Request) -> IpAddr {
@@ -266,7 +277,16 @@ fn parse_range(range: &str, len: u64) -> Option<(u64, u64)> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_range;
+    use super::{listen, parse_range};
+
+    #[test]
+    fn connections_send_without_delay() {
+        let listener = listen("127.0.0.1:0").expect("listen");
+        let addr = listener.local_addr().expect("addr");
+        let _client = std::net::TcpStream::connect(addr).expect("connect");
+        let (accepted, _) = listener.accept().expect("accept");
+        assert!(accepted.nodelay().expect("option"));
+    }
 
     #[test]
     fn ranges() {

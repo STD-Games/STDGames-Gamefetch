@@ -18,6 +18,8 @@ serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.11.3"
 # The download format, shared with the launcher.
 stdg-depot = { git = "https://github.com/Equoo/STDGames", rev = "c0c46cdacd49dfa5b4fed09b5b793e629c812ef2" }
+# TCP_NODELAY on the listening socket, which std cannot set.
+socket2 = "0.6.5"
 subtle = "2.6.1"
 thiserror = "2"
 tiny_http = "0.12.0"

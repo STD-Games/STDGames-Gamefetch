@@ -16,6 +16,8 @@
 
 ### Fixed
 
+- Each answer no longer waits up to 40 ms for the client's delayed ACK
+  (`TCP_NODELAY`): downloads of many small files are several times faster.
 - Finishing a browser upload of many files (about 900) no longer fails with
   `body over 64 KiB`: its file list may take 16 MiB.
 
