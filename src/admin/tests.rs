@@ -501,3 +501,28 @@ fn cors_only_on_upload_routes_for_the_admin_origin() {
     let api = env.send("OPTIONS", "/admin/v1/games", &[("Origin", ORIGIN)], b"");
     assert_eq!(api.header("Access-Control-Allow-Origin"), None);
 }
+
+#[test]
+fn an_upload_of_many_files_finishes() {
+    let env = Env::start(true);
+    let t = ticket(UPLOAD, "1", now() + 60);
+    let dir = env.import().join(".uploads").join(UPLOAD);
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let files: Vec<Value> = (0..2000)
+        .map(|i| {
+            let name = format!("a-file-with-quite-a-long-name-{i:04}.asset");
+            std::fs::write(dir.join(&name), b"x").expect("write");
+            json!({ "path": name, "size": 1 })
+        })
+        .collect();
+    let body = json!({ "files": files }).to_string();
+    assert!(body.len() > 64 << 10);
+    let url = format!("/admin/v1/uploads/{UPLOAD}/finish");
+    let resp = env.upload("POST", &url, &t, &[], body.as_bytes());
+    assert_eq!(resp.code, 200, "{}", String::from_utf8_lossy(&resp.body));
+
+    // The other routes keep the small cap.
+    let big = json!({ "keep": 1, "pad": "x".repeat(64 << 10) });
+    let resp = env.admin("POST", "/admin/v1/gc", Some(&big));
+    assert_eq!(resp.code, 400);
+}

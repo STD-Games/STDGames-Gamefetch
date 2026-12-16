@@ -25,8 +25,10 @@ use self::uploads::Uploads;
 use crate::error::{Error, Result};
 use crate::library::{Library, check_game};
 
-/// The largest JSON body accepted.
+/// The largest JSON body accepted, but for `finish`, which lists every file.
 const MAX_JSON: u64 = 64 << 10;
+/// The largest `finish` body: over 100,000 files.
+const MAX_FINISH: u64 = 16 << 20;
 
 /// Settings of the admin API.
 #[derive(Debug, Clone)]
@@ -142,15 +144,15 @@ fn now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// Reads a JSON body of at most [`MAX_JSON`] bytes.
-fn read_json<T: DeserializeOwned>(req: &mut Request) -> Answer<T> {
+/// Reads a JSON body of at most `max` bytes.
+fn read_json<T: DeserializeOwned>(req: &mut Request, max: u64) -> Answer<T> {
     let mut body = Vec::new();
     req.as_reader()
-        .take(MAX_JSON + 1)
+        .take(max + 1)
         .read_to_end(&mut body)
         .map_err(|e| Reply::error(400, format!("reading the body: {e}")))?;
-    if body.len() as u64 > MAX_JSON {
-        return Err(Reply::error(400, "body over 64 KiB"));
+    if body.len() as u64 > max {
+        return Err(Reply::error(400, format!("body over {} KiB", max >> 10)));
     }
     serde_json::from_slice(&body).map_err(|e| Reply::error(400, format!("bad JSON: {e}")))
 }
@@ -246,7 +248,7 @@ impl Admin {
                 .map(|job| Reply::json(200, &job))
                 .ok_or_else(|| Reply::error(404, "no such job")),
             (Method::Post, ["gc"]) => {
-                let body: GcBody = read_json(req)?;
+                let body: GcBody = read_json(req, MAX_JSON)?;
                 let done = lib.gc(body.keep)?;
                 tracing::info!("admin: gc kept {} versions per game", body.keep);
                 Ok(Reply::json(
@@ -292,7 +294,7 @@ impl Admin {
     }
 
     fn publish(&self, req: &mut Request) -> Answer {
-        let body: PublishBody = read_json(req)?;
+        let body: PublishBody = read_json(req, MAX_JSON)?;
         check_game(&body.game)?;
         if !is_version(&body.version) {
             return Err(Reply::error(400, "bad version: use 1-64 of [A-Za-z0-9._-]"));
@@ -358,7 +360,7 @@ impl Admin {
             (Method::Put, ["files", path @ ..]) => self.uploads.put(req, import, upload, path),
             (Method::Head, ["files", path @ ..]) => Uploads::head(import, upload, path),
             (Method::Post, ["finish"]) => {
-                let body = read_json(req)?;
+                let body = read_json(req, MAX_FINISH)?;
                 self.uploads.finish(import, &ticket, &body)
             }
             _ => Err(Reply::error(404, "no such route")),

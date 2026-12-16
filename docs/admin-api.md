@@ -37,8 +37,9 @@ Upload routes take a ticket instead (see [Uploads](#uploads)).
 
 ## JSON routes
 
-Errors are JSON `{"error": "<message>"}`. Bodies are capped at 64 KiB (a
-bigger one gets `400`). Responses carry `Cache-Control: no-store`.
+Errors are JSON `{"error": "<message>"}`. Bodies are capped at 64 KiB, or
+16 MiB for `finish` (a bigger one gets `400`). Responses carry
+`Cache-Control: no-store`.
 
 | Request | Body | Answer |
 | --- | --- | --- |

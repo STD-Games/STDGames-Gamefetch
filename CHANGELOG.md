@@ -14,6 +14,11 @@
   address gamefetch saw. Every allowed address sees every game.
 - Published games are served at once, not within 2 s.
 
+### Fixed
+
+- Finishing a browser upload of many files (about 900) no longer fails with
+  `body over 64 KiB`: its file list may take 16 MiB.
+
 ### Added
 
 - Remote admin API under `/admin/v1/`, off unless `GAMEFETCH_ADMIN_KEY` is set
