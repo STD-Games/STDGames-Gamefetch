@@ -14,7 +14,6 @@ use super::{AdminConfig, AdminKey, Ticket, now};
 use crate::http::Server;
 use crate::library::Library;
 use crate::tests::{game_dir, noise, unchunk};
-use crate::tokens::Tokens;
 
 const KEY: &str = "0123456789abcdef0123456789abcdef-test";
 const ORIGIN: &str = "https://admin.example.org";
@@ -48,7 +47,8 @@ impl Env {
     fn start(admin: bool) -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
         let lib = Library::open(&dir.path().join("lib")).expect("open");
-        let mut server = Server::bind(lib, "127.0.0.1:0").expect("bind");
+        let mut server =
+            Server::bind(lib, "127.0.0.1:0", "203.0.113.7".parse().expect("ip")).expect("bind");
         if admin {
             server = server
                 .with_admin(AdminConfig {
@@ -167,7 +167,7 @@ fn admin_routes_are_404_without_a_key() {
         env.send("OPTIONS", &url, &[("Origin", ORIGIN)], b"").code,
         404
     );
-    assert_eq!(env.send("GET", "/v1/games", &[], b"").code, 401);
+    assert_eq!(env.send("GET", "/v1/games", &[], b"").code, 403);
 }
 
 #[test]
@@ -184,34 +184,6 @@ fn a_bad_key_gets_401_then_429() {
     }
     // Ten failures: even the right key is refused for a minute.
     assert_eq!(env.admin("GET", "/admin/v1/games", None).code, 429);
-}
-
-#[test]
-fn tokens_are_added_listed_and_removed() {
-    let env = Env::start(true);
-    let body = json!({ "name": "alice", "games": ["demo"] });
-    let added = env.admin("POST", "/admin/v1/tokens", Some(&body));
-    assert_eq!(added.code, 201);
-    let token = added.json()["token"].as_str().expect("token").to_string();
-    assert!(token.starts_with("stdg_"));
-    let tokens = Tokens::load(&env.dir.path().join("lib/tokens.toml")).expect("load");
-    assert!(tokens.user(&token).is_some_and(|u| u.may("demo")));
-
-    assert_eq!(env.admin("POST", "/admin/v1/tokens", Some(&body)).code, 409);
-    let bad = json!({ "name": "bob", "games": ["Bad/Game"] });
-    assert_eq!(env.admin("POST", "/admin/v1/tokens", Some(&bad)).code, 400);
-    let list = env.admin("GET", "/admin/v1/tokens", None);
-    assert_eq!(list.json(), json!([{ "name": "alice", "games": ["demo"] }]));
-
-    assert_eq!(
-        env.admin("DELETE", "/admin/v1/tokens/alice", None).code,
-        204
-    );
-    assert_eq!(
-        env.admin("DELETE", "/admin/v1/tokens/alice", None).code,
-        404
-    );
-    assert_eq!(env.admin("GET", "/admin/v1/tokens", None).json(), json!([]));
 }
 
 #[test]
@@ -263,27 +235,12 @@ fn publish_jobs_run_and_the_game_is_served() {
     assert_eq!(games[0]["versions"][0]["version"], "1");
     assert_eq!(games[0]["versions"][0]["size"], (3 << 20) + 1000);
 
-    // The download API picks the game up within its 2 s reload.
-    let token = env
-        .admin(
-            "POST",
-            "/admin/v1/tokens",
-            Some(&json!({ "name": "p", "games": ["*"] })),
-        )
-        .json()["token"]
-        .as_str()
-        .expect("token")
-        .to_string();
-    let auth = format!("Bearer {token}");
-    let started = Instant::now();
-    loop {
-        let resp = env.send("GET", "/v1/games", &[("Authorization", &auth)], b"");
-        if resp.code == 200 && resp.json()[0]["game"] == "demo" {
-            break;
-        }
-        assert!(started.elapsed() < Duration::from_secs(10), "not served");
-        std::thread::sleep(Duration::from_millis(200));
-    }
+    // The download API has it at once, for the allowed address only.
+    let player = [("X-Forwarded-For", "203.0.113.7")];
+    let served = env.send("GET", "/v1/games", &player, b"");
+    assert_eq!(served.code, 200);
+    assert_eq!(served.json()[0]["game"], "demo");
+    assert_eq!(env.send("GET", "/v1/games", &[], b"").code, 403);
 
     let gc = env.admin("POST", "/admin/v1/gc", Some(&json!({ "keep": 1 })));
     assert_eq!(gc.code, 200);

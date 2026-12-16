@@ -16,6 +16,7 @@ The toolchain is pinned in `rust-toolchain.toml`; `rustup` installs it on first 
 | --- | --- | --- | --- |
 | `-L, --library` | `GAMEFETCH_LIBRARY` | (required) | the library folder, created if missing |
 | `serve --listen` | `GAMEFETCH_LISTEN` | `0.0.0.0:8080` | address the server listens on |
+| `serve --allowed-ip` | `GAMEFETCH_ALLOWED_IP` | (required) | who may [download](api.md#who-may-download): IPs and CIDRs, space-separated, or `*` |
 | `serve --threads` | | `32` | threads answering requests |
 | `-v, --verbose` | | off | also log every chunk request |
 | `serve --admin-key` | `GAMEFETCH_ADMIN_KEY` | off | turns on the [admin API](admin-api.md); at least 32 characters |
@@ -37,6 +38,7 @@ Give the same key to the STDGames server (`STDG_GAMEFETCH_ADMIN_KEY`).
 
 ```sh
 export GAMEFETCH_LIBRARY=/srv/games
+export GAMEFETCH_ALLOWED_IP="192.168.1.0/24 203.0.113.7"
 gamefetch serve
 ```
 
@@ -46,24 +48,19 @@ library folder.
 
 gamefetch speaks plain HTTP. On the internet, put it behind a TLS reverse
 proxy (Caddy, nginx, …) and don't expose its port directly. The proxy must
-pass the `Authorization` and `Range` headers through unchanged. With the
-admin API on, also pass `Content-Range`, `Origin` and `X-Forwarded-For`, and
-allow 16 MiB request bodies on `/admin/v1/uploads/`.
+pass `Range` through unchanged, and set `X-Forwarded-For` to the client's
+address: downloads are allowed by it. With the admin API on, also pass
+`Authorization`, `Content-Range` and `Origin`, and allow 16 MiB request bodies on `/admin/v1/uploads/`.
 
-## Publish, tokens, cleanup
+## Publish, cleanup
 
-These commands work while the server runs; it picks up changes within 2 s.
+These commands work while the server runs; changes apply at once.
 
 ```sh
 # Publish an installed game folder as the game's latest version.
 # Unchanged files cost nothing: only new chunks are stored.
 gamefetch publish --game repo --version 2026-12-09 /path/to/REPO
 gamefetch list                                   # games and versions, * = latest
-
-# Give a player a token. It is printed once; only its hash is stored.
-gamefetch token add --name alice --games repo    # --games a,b or * (default)
-gamefetch token list
-gamefetch token remove --name alice              # stops working within seconds
 
 # Keep the last 2 versions per game, delete chunks nothing uses any more.
 gamefetch gc --keep 2
@@ -75,9 +72,10 @@ gamefetch gc --keep 2
 /srv/games/
 ├── games/<game>.json        # each game's versions
 ├── manifests/<id>.json      # one per version
-├── chunks/<ab>/<id>.zst     # zstd chunks, stored once
-└── tokens.toml              # users and token hashes (mode 0600)
+└── chunks/<ab>/<id>.zst     # zstd chunks, stored once
 ```
+
+A `tokens.toml` there is left from an older gamefetch: delete it.
 
 The import dir (`GAMEFETCH_IMPORT`) is separate: one folder per build to
 publish, plus `.uploads/` for browser uploads in progress. Folders rsynced

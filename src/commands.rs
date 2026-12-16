@@ -4,10 +4,10 @@ use std::io::Write;
 use std::path::Path;
 
 use crate::admin::{AdminConfig, AdminKey};
+use crate::allow::AllowedIps;
 use crate::error::{Error, Result};
 use crate::http::Server;
 use crate::library::Library;
-use crate::tokens::Tokens;
 
 /// `publish`: adds `dir` as the latest version of `game`.
 pub fn publish(
@@ -70,44 +70,18 @@ pub fn gc(lib: &Library, keep: usize, out: &mut impl Write) -> Result<()> {
     .map_err(Error::Output)
 }
 
-/// `token add`: creates `name` and prints its token, shown only once.
-pub fn token_add(
-    lib: &Library,
-    name: &str,
-    games: Vec<String>,
-    out: &mut impl Write,
-) -> Result<()> {
-    let path = lib.tokens_path();
-    let mut tokens = Tokens::load(&path)?;
-    let token = tokens.add(name, games)?;
-    tokens.save(&path)?;
-    writeln!(out, "{token}").map_err(Error::Output)
-}
-
-/// `token remove`: deletes `name`; its token stops working within seconds.
-pub fn token_remove(lib: &Library, name: &str) -> Result<()> {
-    let path = lib.tokens_path();
-    let mut tokens = Tokens::load(&path)?;
-    if !tokens.remove(name) {
-        return Err(Error::NoUser(name.to_string()));
-    }
-    tokens.save(&path)
-}
-
-/// `token list`: each user and their games.
-pub fn token_list(lib: &Library, out: &mut impl Write) -> Result<()> {
-    for u in &Tokens::load(&lib.tokens_path())?.users {
-        writeln!(out, "{}: {}", u.name, u.games.join(", ")).map_err(Error::Output)?;
-    }
-    Ok(())
-}
-
 /// `serve`: answers HTTP requests on `listen` with `threads` threads, until the process ends.
 ///
-/// With `admin`, the admin API is on under `/admin/`.
-pub fn serve(lib: Library, listen: &str, threads: usize, admin: Option<AdminConfig>) -> Result<()> {
+/// Only `allowed` addresses may download. With `admin`, the admin API is on under `/admin/`.
+pub fn serve(
+    lib: Library,
+    listen: &str,
+    threads: usize,
+    allowed: AllowedIps,
+    admin: Option<AdminConfig>,
+) -> Result<()> {
     let root = lib.root().display().to_string();
-    let mut server = Server::bind(lib, listen)?;
+    let mut server = Server::bind(lib, listen, allowed)?;
     if let Some(config) = admin {
         let import = config
             .import
@@ -160,21 +134,5 @@ mod tests {
         let key = key.trim_end();
         assert_eq!(key.len(), 64);
         assert!(key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
-    }
-
-    #[test]
-    fn token_commands_add_list_and_remove() {
-        let dir = tempfile::tempdir().unwrap();
-        let lib = Library::open(dir.path()).unwrap();
-        let mut out = Vec::new();
-        token_add(&lib, "alice", vec!["repo".into()], &mut out).unwrap();
-        assert!(String::from_utf8(out).unwrap().starts_with("stdg_"));
-
-        let mut out = Vec::new();
-        token_list(&lib, &mut out).unwrap();
-        assert_eq!(String::from_utf8(out).unwrap(), "alice: repo\n");
-
-        token_remove(&lib, "alice").unwrap();
-        assert!(matches!(token_remove(&lib, "alice"), Err(Error::NoUser(_))));
     }
 }

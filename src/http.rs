@@ -1,29 +1,25 @@
-//! The HTTP API: game indexes, manifests and chunks for token holders.
+//! The HTTP API: game indexes, manifests and chunks for allowed addresses.
 
 use std::fs::File;
 use std::io::{Read, Seek as _, SeekFrom};
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::Path;
-use std::sync::{Mutex, PoisonError, RwLock};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::Instant;
 
 use serde_json::json;
 use stdg_depot::Id;
 use tiny_http::{Header, Method, Request, Response, ResponseBox, StatusCode};
 
-use crate::admin::{Admin, AdminConfig};
+use crate::admin::{Admin, AdminConfig, header_value};
+use crate::allow::AllowedIps;
 use crate::error::{Error, Result};
-use crate::library::{Access, Library, check_game};
-use crate::tokens::{Tokens, User};
-
-const RELOAD_EVERY: Duration = Duration::from_secs(2);
+use crate::library::{Library, check_game};
 
 /// A bound server.
 pub struct Server {
     http: tiny_http::Server,
     lib: Library,
-    loaded: RwLock<Loaded>,
-    checked: Mutex<Instant>,
+    allowed: AllowedIps,
     admin: Option<Admin>,
 }
 
@@ -35,29 +31,19 @@ impl std::fmt::Debug for Server {
     }
 }
 
-#[derive(Debug, Default)]
-struct Loaded {
-    access: Access,
-    tokens: Tokens,
-    stamp: (Option<SystemTime>, Option<SystemTime>),
-}
-
 impl Server {
-    /// Loads `lib` and listens on `addr`.
-    pub fn bind(lib: Library, addr: &str) -> Result<Self> {
+    /// Listens on `addr`, serving `lib` to `allowed` clients.
+    pub fn bind(lib: Library, addr: &str, allowed: AllowedIps) -> Result<Self> {
         let http = tiny_http::Server::http(addr).map_err(|source| Error::Bind {
             addr: addr.to_string(),
             source,
         })?;
-        let server = Self {
+        Ok(Self {
             http,
             lib,
-            loaded: RwLock::new(Loaded::default()),
-            checked: Mutex::new(Instant::now()),
+            allowed,
             admin: None,
-        };
-        server.reload()?;
-        Ok(server)
+        })
     }
 
     /// Turns on the admin API under `/admin/`, and starts its publish worker.
@@ -80,7 +66,7 @@ impl Server {
                 s.spawn(|| {
                     while let Ok(mut req) = self.http.recv() {
                         let started = Instant::now();
-                        let (resp, user) = self.answer(&mut req);
+                        let (resp, who) = self.answer(&mut req);
                         let status = resp.status_code().0;
                         let url = req.url().to_string();
                         if let Err(e) = req.respond(resp) {
@@ -88,49 +74,14 @@ impl Server {
                         }
                         let ms = started.elapsed().as_millis();
                         if url.starts_with("/v1/chunks/") {
-                            tracing::debug!("{user} {url} {status} {ms}ms");
+                            tracing::debug!("{who} {url} {status} {ms}ms");
                         } else {
-                            tracing::info!("{user} {url} {status} {ms}ms");
+                            tracing::info!("{who} {url} {status} {ms}ms");
                         }
                     }
                 });
             }
         });
-    }
-
-    fn stamp(&self) -> (Option<SystemTime>, Option<SystemTime>) {
-        let mtime = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-        (mtime(&self.lib.games_dir()), mtime(&self.lib.tokens_path()))
-    }
-
-    fn reload(&self) -> Result<()> {
-        let stamp = self.stamp();
-        let loaded = Loaded {
-            access: self.lib.access()?,
-            tokens: Tokens::load(&self.lib.tokens_path())?,
-            stamp,
-        };
-        *self.loaded.write().unwrap_or_else(PoisonError::into_inner) = loaded;
-        Ok(())
-    }
-
-    /// Reloads after a publish, gc or token change, checking at most every 2 s.
-    fn refresh(&self) {
-        {
-            let mut checked = self.checked.lock().unwrap_or_else(PoisonError::into_inner);
-            if checked.elapsed() < RELOAD_EVERY {
-                return;
-            }
-            *checked = Instant::now();
-        }
-        let stale = self.read().stamp != self.stamp();
-        if stale && let Err(e) = self.reload() {
-            tracing::warn!("reloading the library: {e:#}");
-        }
-    }
-
-    fn read(&self) -> std::sync::RwLockReadGuard<'_, Loaded> {
-        self.loaded.read().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn answer(&self, req: &mut Request) -> (ResponseBox, String) {
@@ -145,54 +96,48 @@ impl Server {
         if !matches!(req.method(), Method::Get | Method::Head) {
             return (status(405), "-".into());
         }
-        // Liveness probe for Docker and proxies: no token, no library access.
+        // Liveness probe for Docker and proxies: any address, no library access.
         if path == "/healthz" {
             let resp = Response::from_string("ok").boxed();
             return (with(resp, "Content-Type", "text/plain"), "-".into());
         }
-        self.refresh();
-        let loaded = self.read();
-        let Some(user) = bearer(req).and_then(|t| loaded.tokens.user(t)) else {
-            let resp = with(status(401), "WWW-Authenticate", "Bearer");
-            return (resp, "-".into());
-        };
+        let ip = client_ip(req);
+        if !self.allowed.contains(ip) {
+            tracing::warn!("{ip} is not an allowed IP");
+            // The address seen, so players can tell the admin which to allow.
+            let resp = Response::from_string(ip.to_string())
+                .with_status_code(403)
+                .boxed();
+            return (with(resp, "Content-Type", "text/plain"), ip.to_string());
+        }
         let parts: Vec<&str> = path.split('/').skip(1).collect();
-        let range = req
-            .headers()
-            .iter()
-            .find(|h| h.field.equiv("Range"))
-            .map(|h| h.value.as_str());
+        let range = header_value(req, "Range");
         let resp = match parts.as_slice() {
-            ["v1", "games"] => self.games(user),
-            ["v1", "games", game] if check_game(game).is_ok() && user.may(game) => {
+            ["v1", "games"] => self.games(),
+            ["v1", "games", game] if check_game(game).is_ok() => {
                 file(&self.lib.index_path(game), None, "application/json", false)
             }
             ["v1", "manifests", id] => match id.parse::<Id>() {
-                Ok(id) if loaded.access.manifest(&id, |g| user.may(g)) => file(
+                Ok(id) => file(
                     &self.lib.manifest_path(&id),
                     range,
                     "application/json",
                     true,
                 ),
-                _ => status(404),
+                Err(_) => status(404),
             },
             ["v1", "chunks", id] => match id.parse::<Id>() {
-                Ok(id) if loaded.access.chunk(&id, |g| user.may(g)) => {
-                    file(&self.lib.chunk_path(&id), range, "application/zstd", true)
-                }
-                _ => status(404),
+                Ok(id) => file(&self.lib.chunk_path(&id), range, "application/zstd", true),
+                Err(_) => status(404),
             },
             _ => status(404),
         };
-        (resp, user.name.clone())
+        (resp, ip.to_string())
     }
 
-    fn games(&self, user: &User) -> ResponseBox {
+    fn games(&self) -> ResponseBox {
         let mut list = Vec::new();
         for game in self.lib.games().unwrap_or_default() {
-            if !user.may(&game) {
-                continue;
-            }
             if let Ok(Some(index)) = self.lib.index(&game) {
                 let latest = index.versions.iter().find(|v| v.manifest == index.latest);
                 list.push(json!({
@@ -205,6 +150,26 @@ impl Server {
         }
         let resp = Response::from_data(serde_json::to_vec(&list).unwrap_or_default()).boxed();
         with(resp, "Content-Type", "application/json")
+    }
+}
+
+/// The client's IP: the socket peer, or for a local proxy (loopback or
+/// private peer) the last `X-Forwarded-For` entry, the one the proxy added.
+pub(crate) fn client_ip(req: &Request) -> IpAddr {
+    let peer = req
+        .remote_addr()
+        .map_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED), SocketAddr::ip)
+        .to_canonical();
+    let local = match peer {
+        IpAddr::V4(ip) => ip.is_loopback() || ip.is_private(),
+        IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local(),
+    };
+    let forwarded = header_value(req, "X-Forwarded-For")
+        .and_then(|v| v.rsplit(',').next())
+        .and_then(|ip| ip.trim().parse().ok());
+    match forwarded {
+        Some(ip) if local => ip,
+        _ => peer,
     }
 }
 

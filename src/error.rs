@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-/// What can go wrong in a library, token or server operation.
+/// What can go wrong in a library or server operation.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
@@ -24,18 +24,6 @@ pub enum Error {
         #[source]
         source: serde_json::Error,
     },
-    /// `tokens.toml` is not valid.
-    #[error("{}", path.display())]
-    Toml {
-        /// The token file.
-        path: PathBuf,
-        /// The cause.
-        #[source]
-        source: toml::de::Error,
-    },
-    /// The token file could not be serialised.
-    #[error("writing the token file")]
-    TomlWrite(#[from] toml::ser::Error),
     /// A game folder or a stored manifest could not be read.
     #[error("{}", path.display())]
     Depot {
@@ -48,15 +36,12 @@ pub enum Error {
     /// A game id with characters outside `[a-z0-9._-]`.
     #[error("bad game id {0:?}: use lowercase letters, digits, '-', '_' and '.'")]
     BadGameId(String),
-    /// More games than an access table can index.
-    #[error("too many games")]
-    TooManyGames,
-    /// `token add` with a name already taken.
-    #[error("user {0:?} exists; remove it first")]
-    UserExists(String),
-    /// `token remove` with an unknown name.
-    #[error("no user {0:?}")]
-    NoUser(String),
+    /// No address is allowed to download.
+    #[error("no allowed IP: list IPs and CIDRs, or `*` for everyone")]
+    NoAllowedIp,
+    /// An allowed address that is neither an IP nor a CIDR.
+    #[error("bad allowed IP {0:?}: use an IP, a CIDR without host bits (10.0.0.0/8), or `*`")]
+    BadAllowedIp(String),
     /// The system random source failed.
     #[error("reading the system random source")]
     Random(#[source] getrandom::Error),

@@ -2,11 +2,23 @@
 
 ## [Unreleased]
 
+### Removed
+
+- **Breaking:** download tokens: `gamefetch token`, `/admin/v1/tokens`,
+  `tokens.toml` and the `Tokens` type. Old launchers' tokens are ignored.
+
+### Changed
+
+- **Breaking:** `serve` needs `--allowed-ip` (`GAMEFETCH_ALLOWED_IP`): the IPs
+  and CIDRs that may download, or `*` for everyone. Others get `403` with the
+  address gamefetch saw. Every allowed address sees every game.
+- Published games are served at once, not within 2 s.
+
 ### Added
 
 - Remote admin API under `/admin/v1/`, off unless `GAMEFETCH_ADMIN_KEY` is set
   (then `/admin/` is an empty 404): games, imports, queued publish jobs on one
-  worker thread, gc and tokens with `Authorization: Bearer <key>` (constant-time
+  worker thread and gc with `Authorization: Bearer <key>` (constant-time
   check, 429 after 10 failures per IP in 60 s); resumable browser uploads with
   HMAC-signed tickets, staged in `<import>/.uploads/`, with CORS for
   `GAMEFETCH_ADMIN_ORIGIN` only. See `docs/admin-api.md`.
@@ -21,13 +33,13 @@
   check on `/healthz`, `ENTRYPOINT gamefetch` + `CMD serve` so other
   subcommands run in the container) and `.dockerignore`. CI builds it on every
   push and PR and pushes `v*` tags to `ghcr.io/std-games/gamefetch`.
-- `GET /healthz` answers `200 ok` without a token, for Docker health checks
+- `GET /healthz` answers `200 ok` to any address, for Docker health checks
   and proxies.
 - Split from the STDGames launcher repository, where it was `stdgames-server`
   (`stdg-server`). The binary is now `gamefetch`.
 - `GAMEFETCH_LIBRARY` and `GAMEFETCH_LISTEN` environment variables, used when
   `-L/--library` or `serve --listen` is not given.
-- A `gamefetch` library target (`Library`, `Tokens`, `Server`, `commands`)
+- A `gamefetch` library target (`Library`, `Server`, `commands`)
   with a typed `Error`.
 - `CONTRIBUTING.md` (copied from the launcher), `docs/api.md` and
   `docs/deploy.md`.

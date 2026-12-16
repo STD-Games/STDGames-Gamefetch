@@ -10,9 +10,7 @@ mod jobs;
 mod uploads;
 
 use std::io::Read as _;
-use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
@@ -26,7 +24,6 @@ use self::jobs::Jobs;
 use self::uploads::Uploads;
 use crate::error::{Error, Result};
 use crate::library::{Library, check_game};
-use crate::tokens::Tokens;
 
 /// The largest JSON body accepted.
 const MAX_JSON: u64 = 64 << 10;
@@ -49,7 +46,6 @@ pub(crate) struct Admin {
     limiter: Limiter,
     jobs: Jobs,
     uploads: Uploads,
-    tokens: Mutex<()>,
 }
 
 /// A JSON answer, or an error one; both become a response.
@@ -112,8 +108,6 @@ impl From<Error> for Reply {
     fn from(e: Error) -> Self {
         match e {
             Error::BadGameId(_) => Self::error(400, e),
-            Error::UserExists(_) => Self::error(409, e),
-            Error::NoUser(_) => Self::error(404, e),
             e => {
                 let message = chain(&e);
                 tracing::warn!("admin: {message}");
@@ -140,25 +134,6 @@ pub(crate) fn header_value<'a>(req: &'a Request, name: &'static str) -> Option<&
         .iter()
         .find(|h| h.field.equiv(name))
         .map(|h| h.value.as_str())
-}
-
-/// The client's IP: the socket peer, or for a local proxy (loopback or
-/// private peer) the last `X-Forwarded-For` entry, the one the proxy added.
-fn client_ip(req: &Request) -> IpAddr {
-    let peer = req
-        .remote_addr()
-        .map_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED), std::net::SocketAddr::ip);
-    let local = match peer {
-        IpAddr::V4(ip) => ip.is_loopback() || ip.is_private(),
-        IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local(),
-    };
-    let forwarded = header_value(req, "X-Forwarded-For")
-        .and_then(|v| v.rsplit(',').next())
-        .and_then(|ip| ip.trim().parse().ok());
-    match forwarded {
-        Some(ip) if local => ip,
-        _ => peer,
-    }
 }
 
 fn now() -> u64 {
@@ -199,12 +174,6 @@ fn default_keep() -> usize {
     2
 }
 
-#[derive(Debug, Deserialize)]
-struct TokenBody {
-    name: String,
-    games: Vec<String>,
-}
-
 impl Admin {
     /// Starts the publish worker; creates the import dir if set.
     pub(crate) fn new(mut config: AdminConfig, lib: &Library) -> Result<Self> {
@@ -224,7 +193,6 @@ impl Admin {
             limiter: Limiter::default(),
             jobs: Jobs::start(lib.clone())?,
             uploads: Uploads::default(),
-            tokens: Mutex::new(()),
         })
     }
 
@@ -250,7 +218,7 @@ impl Admin {
 
     /// The Bearer-key JSON routes.
     fn api(&self, req: &mut Request, lib: &Library, parts: &[&str]) -> Answer {
-        let ip = client_ip(req);
+        let ip = crate::http::client_ip(req);
         if self.limiter.blocked(ip) {
             return Err(Reply::error(
                 429,
@@ -291,17 +259,6 @@ impl Admin {
                     }),
                 ))
             }
-            (Method::Get, ["tokens"]) => {
-                let tokens = Tokens::load(&lib.tokens_path())?;
-                let list: Vec<_> = tokens
-                    .users
-                    .iter()
-                    .map(|u| json!({ "name": u.name, "games": u.games }))
-                    .collect();
-                Ok(Reply::json(200, &list))
-            }
-            (Method::Post, ["tokens"]) => self.add_token(req, lib),
-            (Method::Delete, ["tokens", name]) => self.remove_token(lib, name),
             _ => Err(Reply::error(404, "no such route")),
         }
     }
@@ -357,45 +314,6 @@ impl Admin {
             body.import
         );
         Ok(Reply::json(202, &json!({ "job": id })))
-    }
-
-    fn add_token(&self, req: &mut Request, lib: &Library) -> Answer {
-        let body: TokenBody = read_json(req)?;
-        let name_ok = !body.name.trim().is_empty()
-            && body.name.chars().count() <= 64
-            && !body.name.chars().any(char::is_control);
-        if !name_ok {
-            return Err(Reply::error(400, "bad name: 1-64 printable characters"));
-        }
-        if body.games.is_empty() {
-            return Err(Reply::error(
-                400,
-                "no games: list game ids, or \"*\" for all",
-            ));
-        }
-        for game in body.games.iter().filter(|g| *g != "*") {
-            check_game(game)?;
-        }
-        let _lock = self.tokens.lock().unwrap_or_else(PoisonError::into_inner);
-        let path = lib.tokens_path();
-        let mut tokens = Tokens::load(&path)?;
-        let token = tokens.add(&body.name, body.games)?;
-        tokens.save(&path)?;
-        tracing::info!("admin: added user {:?}", body.name);
-        Ok(Reply::json(201, &json!({ "token": token })))
-    }
-
-    fn remove_token(&self, lib: &Library, name: &str) -> Answer {
-        let name = uploads::percent_decode(name).ok_or_else(|| Reply::error(400, "bad name"))?;
-        let _lock = self.tokens.lock().unwrap_or_else(PoisonError::into_inner);
-        let path = lib.tokens_path();
-        let mut tokens = Tokens::load(&path)?;
-        if !tokens.remove(&name) {
-            return Err(Error::NoUser(name).into());
-        }
-        tokens.save(&path)?;
-        tracing::info!("admin: removed user {name:?}");
-        Ok(Reply::empty(204))
     }
 
     /// The ticket upload routes, with CORS for the admin origin.

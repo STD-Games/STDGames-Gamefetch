@@ -45,11 +45,6 @@ enum Command {
         #[arg(long, default_value_t = 2)]
         keep: usize,
     },
-    /// Manage download tokens.
-    Token {
-        #[command(subcommand)]
-        command: TokenCommand,
-    },
     /// Serve the library over HTTP; put a TLS proxy in front for the internet.
     Serve {
         /// Address to listen on.
@@ -58,6 +53,10 @@ enum Command {
         /// Threads answering requests.
         #[arg(long, default_value_t = 32)]
         threads: usize,
+        /// Who may download: client IPs and CIDRs, space-separated; `*` for
+        /// everyone, explicitly.
+        #[arg(long, env = "GAMEFETCH_ALLOWED_IP")]
+        allowed_ip: String,
         /// Turns on the admin API under `/admin/`; at least 32 characters.
         /// Prefer the env variable: a flag shows in `ps`.
         #[arg(long, env = "GAMEFETCH_ADMIN_KEY", hide_env_values = true)]
@@ -71,27 +70,6 @@ enum Command {
     },
     /// Print a fresh admin key for `GAMEFETCH_ADMIN_KEY`.
     AdminKey,
-}
-
-#[derive(Debug, Subcommand)]
-enum TokenCommand {
-    /// Create a user and print its token, shown only once.
-    Add {
-        /// The user's name.
-        #[arg(long)]
-        name: String,
-        /// Games it may download, comma-separated; `*` for all.
-        #[arg(long, value_delimiter = ',', default_value = "*")]
-        games: Vec<String>,
-    },
-    /// Remove a user; its token stops working within seconds.
-    Remove {
-        /// The user's name.
-        #[arg(long)]
-        name: String,
-    },
-    /// List users and their games.
-    List,
 }
 
 fn main() -> ExitCode {
@@ -133,20 +111,15 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             .with_context(|| format!("publishing {game} {version}"))?,
         Command::List => commands::list(&lib, out).context("listing games")?,
         Command::Gc { keep } => commands::gc(&lib, keep, out).context("collecting garbage")?,
-        Command::Token { command } => match command {
-            TokenCommand::Add { name, games } => commands::token_add(&lib, &name, games, out)
-                .with_context(|| format!("adding user {name:?}"))?,
-            TokenCommand::Remove { name } => commands::token_remove(&lib, &name)
-                .with_context(|| format!("removing user {name:?}"))?,
-            TokenCommand::List => commands::token_list(&lib, out).context("listing users")?,
-        },
         Command::Serve {
             listen,
             threads,
+            allowed_ip,
             admin_key,
             import,
             admin_origin,
         } => {
+            let allowed = allowed_ip.parse().context("reading GAMEFETCH_ALLOWED_IP")?;
             // An empty key, as compose writes for an unset variable, means off.
             let admin = admin_key
                 .filter(|k| !k.is_empty())
@@ -158,7 +131,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
                     })
                 })
                 .transpose()?;
-            commands::serve(lib, &listen, threads, admin).context("serving")?;
+            commands::serve(lib, &listen, threads, allowed, admin).context("serving")?;
         }
         // Answered above, without a library.
         Command::AdminKey => {}

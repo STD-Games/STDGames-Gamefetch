@@ -1,7 +1,7 @@
 # Admin API
 
-A small remote API under `/admin/v1/` to publish games, upload builds from a
-browser and manage tokens. The STDGames server's admin panel drives it. It is
+A small remote API under `/admin/v1/` to publish games and upload builds from a
+browser. The STDGames server's admin panel drives it. It is
 **off** unless `GAMEFETCH_ADMIN_KEY` is set: then every `/admin/` request gets
 an empty `404`.
 
@@ -48,9 +48,6 @@ bigger one gets `400`). Responses carry `Cache-Control: no-store`.
 | `POST /admin/v1/publish` | `{"game","version","import","delete_import":false}` | `202 {"job":"<id>"}` |
 | `GET /admin/v1/jobs/{id}` | | `200 {"id","game","version","state","message"}` |
 | `POST /admin/v1/gc` | `{"keep":2}` | `200 {"versions","manifests","chunks","bytes"}` |
-| `GET /admin/v1/tokens` | | `200 [{"name","games":[…]}]` |
-| `POST /admin/v1/tokens` | `{"name","games":[…]}` | `201 {"token":"stdg_…"}`; `409` if the name exists |
-| `DELETE /admin/v1/tokens/{name}` | | `204`; `404` if unknown |
 
 - **Imports** are the folders directly in the import dir, sorted, with their
   total size and file count (symlinks are not followed). Names starting with
@@ -64,11 +61,10 @@ bigger one gets `400`). Responses carry `Cache-Control: no-store`.
   `delete_import: true` the folder is deleted after a successful publish. The
   last 100 jobs are kept in memory; a restart forgets them.
 - **gc** runs at once; `keep` defaults to 2.
-- **Tokens:** the new token is shown once. `name` is 1–64 printable
-  characters; `games` is a non-empty list of game ids, or `"*"`.
 - Without `GAMEFETCH_IMPORT`, imports, publish and uploads answer `404`.
 
-The download API picks up new games and token changes within 2 s.
+The download API serves new games at once. The admin API is not limited to
+`GAMEFETCH_ALLOWED_IP`: its key and tickets protect it.
 
 ## Uploads
 

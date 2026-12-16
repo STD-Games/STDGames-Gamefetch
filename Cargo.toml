@@ -21,7 +21,6 @@ stdg-depot = { git = "https://github.com/Equoo/STDGames", rev = "c0c46cdacd49dfa
 subtle = "2.6.1"
 thiserror = "2"
 tiny_http = "0.12.0"
-toml = { version = "1.1", default-features = false, features = ["std", "serde", "parse", "display"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "ansi", "std"] }
 

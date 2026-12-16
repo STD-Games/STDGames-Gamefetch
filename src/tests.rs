@@ -8,7 +8,6 @@ use stdg_depot::{Id, Manifest};
 
 use crate::http::Server;
 use crate::library::Library;
-use crate::tokens::Tokens;
 
 pub(crate) fn noise(seed: &str, len: usize) -> Vec<u8> {
     let mut out = vec![0; len];
@@ -52,12 +51,13 @@ fn publish_adds_only_new_chunks_and_gc_drops_old_ones() {
     assert!(lib.publish("Bad/Name", "1", &game, 1).is_err());
 }
 
-fn get(server: &Server, path: &str, token: Option<&str>, range: Option<&str>) -> (u16, Vec<u8>) {
+/// A request through a local proxy, for the client at `ip`.
+fn get(server: &Server, path: &str, ip: Option<&str>, range: Option<&str>) -> (u16, Vec<u8>) {
     let addr = server.addr().expect("addr");
     let mut s = TcpStream::connect(addr).expect("connect");
     let mut req = format!("GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n");
-    if let Some(t) = token {
-        write!(req, "Authorization: Bearer {t}\r\n").expect("fmt");
+    if let Some(ip) = ip {
+        write!(req, "X-Forwarded-For: 10.9.9.9, {ip}\r\n").expect("fmt");
     }
     if let Some(r) = range {
         write!(req, "Range: {r}\r\n").expect("fmt");
@@ -100,72 +100,81 @@ pub(crate) fn unchunk(mut data: &[u8]) -> Vec<u8> {
     }
 }
 
-#[test]
-fn serves_token_holders_their_games_only() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let lib = Library::open(&dir.path().join("lib")).expect("open");
-    let (a, b) = (dir.path().join("a"), dir.path().join("b"));
-    game_dir(&a, "a");
-    std::fs::create_dir_all(&b).expect("mkdir");
-    std::fs::write(b.join("other.bin"), noise("other", 5000)).expect("write");
-    let demo = lib.publish("demo", "1", &a, 2).expect("publish").manifest;
-    let other = lib.publish("other", "1", &b, 2).expect("publish").manifest;
-
-    let mut tokens = Tokens::default();
-    let all = tokens.add("admin", vec!["*".into()]).expect("add");
-    let some = tokens.add("player", vec!["demo".into()]).expect("add");
-    tokens.save(&lib.tokens_path()).expect("save");
-
-    let server = Arc::new(Server::bind(lib, "127.0.0.1:0").expect("bind"));
+fn serve(lib: Library, allowed: &str) -> Arc<Server> {
+    let allowed = allowed.parse().expect("allowed");
+    let server = Arc::new(Server::bind(lib, "127.0.0.1:0", allowed).expect("bind"));
     let runner = Arc::clone(&server);
     std::thread::spawn(move || runner.run(2));
+    server
+}
 
-    assert_eq!(get(&server, "/v1/games", None, None).0, 401);
-    assert_eq!(get(&server, "/v1/games", Some("stdg_wrong"), None).0, 401);
-    let (code, body) = get(&server, "/v1/games", Some(&some), None);
+#[test]
+fn serves_games_to_allowed_ips_without_a_token() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let lib = Library::open(&dir.path().join("lib")).expect("open");
+    let game = dir.path().join("a");
+    game_dir(&game, "a");
+    let server = serve(lib.clone(), "203.0.113.0/24");
+    let player = Some("203.0.113.7");
+    assert_eq!(
+        get(&server, "/v1/games", player, None),
+        (200, b"[]".to_vec())
+    );
+
+    // A publish shows at once.
+    let demo = lib
+        .publish("demo", "1", &game, 2)
+        .expect("publish")
+        .manifest;
+    let (code, body) = get(&server, "/v1/games", player, None);
     assert_eq!(code, 200);
     let list: serde_json::Value = serde_json::from_slice(&body).expect("json");
     assert_eq!(list.as_array().map(Vec::len), Some(1));
     assert_eq!(list[0]["latest"], demo.to_string());
+    assert_eq!(get(&server, "/v1/games/demo", player, None).0, 200);
 
-    let (code, bytes) = get(&server, &format!("/v1/manifests/{demo}"), Some(&some), None);
+    let (code, bytes) = get(&server, &format!("/v1/manifests/{demo}"), player, None);
     assert_eq!(code, 200);
     let manifest = Manifest::from_bytes(&bytes, &demo).expect("manifest");
     let chunk = manifest.files[0].chunks[0];
     let url = format!("/v1/chunks/{}", chunk.id);
-    let (code, packed) = get(&server, &url, Some(&some), None);
+    let (code, packed) = get(&server, &url, player, None);
     assert_eq!(code, 200);
     stdg_depot::unpack(&packed, &chunk).expect("unpack");
-    let (code, part) = get(&server, &url, Some(&some), Some("bytes=10-19"));
+    let (code, part) = get(&server, &url, player, Some("bytes=10-19"));
     assert_eq!((code, part.as_slice()), (206, &packed[10..20]));
 
-    // The player may not read the other game; the admin may.
+    let absent = Id::of(b"absent");
+    for path in [
+        "/v1/games/other".to_string(),
+        "/v1/games/../chunks".to_string(),
+        format!("/v1/manifests/{absent}"),
+        format!("/v1/chunks/{absent}"),
+    ] {
+        assert_eq!(get(&server, &path, player, None).0, 404, "{path}");
+    }
+
+    // Anyone else is told the address to allow, and nothing more.
+    let stranger = Some("198.51.100.1");
+    for path in ["/v1/games", "/v1/games/demo", url.as_str(), "/nope"] {
+        assert_eq!(
+            get(&server, path, stranger, None),
+            (403, b"198.51.100.1".to_vec()),
+            "{path}"
+        );
+    }
+    // Without a proxy, the peer's own address counts.
     assert_eq!(
-        get(
-            &server,
-            &format!("/v1/manifests/{other}"),
-            Some(&some),
-            None
-        )
-        .0,
-        404
+        get(&server, "/v1/games", None, None),
+        (403, b"127.0.0.1".to_vec())
     );
-    assert_eq!(get(&server, "/v1/games/other", Some(&some), None).0, 404);
-    assert_eq!(
-        get(&server, &format!("/v1/manifests/{other}"), Some(&all), None).0,
-        200
-    );
-    assert_eq!(get(&server, "/v1/games/../tokens", Some(&all), None).0, 404);
 }
 
 #[test]
-fn healthz_answers_without_a_token() {
+fn healthz_answers_any_address() {
     let dir = tempfile::tempdir().expect("tempdir");
     let lib = Library::open(&dir.path().join("lib")).expect("open");
-    let server = Arc::new(Server::bind(lib, "127.0.0.1:0").expect("bind"));
-    let runner = Arc::clone(&server);
-    std::thread::spawn(move || runner.run(1));
-
+    let server = serve(lib, "203.0.113.0/24");
     assert_eq!(get(&server, "/healthz", None, None), (200, b"ok".to_vec()));
-    assert_eq!(get(&server, "/healthz/x", None, None).0, 401);
+    assert_eq!(get(&server, "/healthz/x", None, None).0, 403);
 }

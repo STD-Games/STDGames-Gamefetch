@@ -3,16 +3,19 @@
 gamefetch serves a read-only JSON + binary API under `/v1/`. The format of
 manifests and chunks lives in the launcher's `stdg-depot` crate.
 
-## Auth
+## Who may download
 
-Every request except `GET /healthz` needs a token from `gamefetch token add`:
+No token or password: `serve --allowed-ip` (`GAMEFETCH_ALLOWED_IP`) lists the
+client addresses served, every game included. Entries are IPs and CIDRs
+without host bits (`10.0.0.0/8`), separated by spaces; `*` allows everyone.
+`serve` does not start without one. Any other address gets `403`, with the
+address gamefetch saw as the body. `GET /healthz` answers everyone.
 
-```
-Authorization: Bearer stdg_…
-```
-
-A token only sees the games it was given (`--games`, `*` for all). Token and
-library changes apply within 2 s, no restart.
+The address is the socket peer's. When that is loopback or private (a reverse
+proxy on the same host or Docker network), it is the last `X-Forwarded-For`
+entry, the one the proxy added. So clients on a private network must only
+reach gamefetch through the proxy: directly, they could send that header
+themselves. An `Authorization` header, as old launchers send, is ignored.
 
 The admin routes under `/admin/v1/` use their own auth and are off by
 default: see [Admin API](admin-api.md). Without an admin key, `/admin/`
@@ -24,11 +27,11 @@ Only `GET` and `HEAD` are accepted (the [admin API](admin-api.md) has its own me
 
 | Request | Returns | Type |
 | --- | --- | --- |
-| `GET /v1/games` | the games the token may download | `application/json` |
+| `GET /v1/games` | the published games | `application/json` |
 | `GET /v1/games/<game>` | the game's index: its versions, newest last | `application/json` |
 | `GET /v1/manifests/<id>` | a version's files and chunks | `application/json` |
 | `GET /v1/chunks/<id>` | a zstd chunk | `application/zstd` |
-| `GET /healthz` | `ok`, without a token: a liveness probe for Docker and proxies | `text/plain` |
+| `GET /healthz` | `ok`, to any address: a liveness probe for Docker and proxies | `text/plain` |
 
 `<id>` is a 64-digit hex BLAKE3 hash. Manifests and chunks are named by their
 content, so they are sent with `Cache-Control: private, max-age=31536000, immutable`.
@@ -59,12 +62,12 @@ with `Content-Range: bytes a-b/len`. Responses carry `Accept-Ranges: bytes`.
 
 ## Errors
 
-Errors have an empty body.
+Errors have an empty body, but for `403`.
 
 | Status | When |
 | --- | --- |
-| `401 Unauthorized` | no token, or an unknown one (`WWW-Authenticate: Bearer`) |
-| `404 Not Found` | unknown route, game, manifest or chunk, **or** one the token may not see (gamefetch never says it exists) |
+| `403 Forbidden` | the client address is not allowed; the body is that address (`text/plain`) |
+| `404 Not Found` | unknown route, game, manifest or chunk |
 | `405 Method Not Allowed` | anything but `GET` / `HEAD` |
 | `416 Range Not Satisfiable` | a range outside the file (`Content-Range: bytes */len`) |
 | `500 Internal Server Error` | a file could not be read |

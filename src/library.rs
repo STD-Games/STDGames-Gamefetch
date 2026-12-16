@@ -1,6 +1,6 @@
 //! The published games on disk: plain files any web server could serve.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -109,11 +109,6 @@ impl Library {
             .join("chunks")
             .join(&hex[..2])
             .join(format!("{hex}.zst"))
-    }
-
-    /// `tokens.toml`.
-    pub fn tokens_path(&self) -> PathBuf {
-        self.root.join("tokens.toml")
     }
 
     /// The published games, sorted.
@@ -270,57 +265,6 @@ impl Library {
             }
         }
         Ok(out)
-    }
-
-    /// Which games use each manifest and chunk, for access checks.
-    pub fn access(&self) -> Result<Access> {
-        let mut access = Access::default();
-        for game in self.games()? {
-            let Some(index) = self.index(&game)? else {
-                continue;
-            };
-            let slot = u32::try_from(access.games.len()).map_err(|_| Error::TooManyGames)?;
-            access.games.push(game);
-            for v in &index.versions {
-                access.manifests.entry(v.manifest).or_default().push(slot);
-                for chunk in self.manifest(&v.manifest)?.unique_chunks() {
-                    let games = access.chunks.entry(chunk.id).or_default();
-                    if !games.contains(&slot) {
-                        games.push(slot);
-                    }
-                }
-            }
-        }
-        Ok(access)
-    }
-}
-
-/// The games each manifest and chunk belongs to.
-#[derive(Debug, Default)]
-pub struct Access {
-    games: Vec<String>,
-    manifests: HashMap<Id, Vec<u32>>,
-    chunks: HashMap<Id, Vec<u32>>,
-}
-
-impl Access {
-    /// Whether a manifest belongs to a game `may` allows.
-    pub fn manifest(&self, id: &Id, may: impl Fn(&str) -> bool) -> bool {
-        self.allowed(self.manifests.get(id), may)
-    }
-
-    /// Whether a chunk belongs to a game `may` allows.
-    pub fn chunk(&self, id: &Id, may: impl Fn(&str) -> bool) -> bool {
-        self.allowed(self.chunks.get(id), may)
-    }
-
-    fn allowed(&self, slots: Option<&Vec<u32>>, may: impl Fn(&str) -> bool) -> bool {
-        slots.into_iter().flatten().any(|&slot| {
-            usize::try_from(slot)
-                .ok()
-                .and_then(|i| self.games.get(i))
-                .is_some_and(|g| may(g))
-        })
     }
 }
 
