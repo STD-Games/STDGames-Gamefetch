@@ -48,9 +48,11 @@ The image runs `gamefetch serve` as user `stdg` (uid 10001), with
 `GAMEFETCH_LIBRARY=/data/library` (a volume), `GAMEFETCH_IMPORT=/data/import`
 and `GAMEFETCH_LISTEN=0.0.0.0:8080`.
 Arguments after the image name replace `serve`. The health check calls
-`GET /healthz` with busybox `wget`. Tagged releases are also on
-`ghcr.io/std-games/gamefetch` (`vX.Y.Z` and `latest`). For HTTPS, use the
-workspace's `deploy/` bundle (Caddy in front, gamefetch under `/fetch/`).
+`GET /healthz` with busybox `wget`. For HTTPS, use the workspace's `deploy/`
+bundle (Caddy in front, gamefetch under `/fetch/`).
+
+CI publishes the image to `ghcr.io/std-games/gamefetch`: `latest` and
+`sha-<commit>` on every push to `main`, `vX.Y.Z` on a `v*` tag.
 
 ## Documentation
 

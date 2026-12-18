@@ -39,7 +39,8 @@
   trixie-slim runtime, non-root uid 10001, volume `/data/library`, health
   check on `/healthz`, `ENTRYPOINT gamefetch` + `CMD serve` so other
   subcommands run in the container) and `.dockerignore`. CI builds it on every
-  push and PR and pushes `v*` tags to `ghcr.io/std-games/gamefetch`.
+  push and PR, and publishes it to `ghcr.io/std-games/gamefetch`: `latest` and
+  `sha-<commit>` on every push to `main`, `vX.Y.Z` on a `v*` tag.
 - `GET /healthz` answers `200 ok` to any address, for Docker health checks
   and proxies.
 - Split from the STDGames launcher repository, where it was `stdgames-server`
